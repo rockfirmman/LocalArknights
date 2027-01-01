@@ -69,3 +69,38 @@
 ```
 
 签名密钥 `.tools/apktool/localkey.jks`（密码 `Passwd123`，RSA2048）。用同一密钥才能用 `adb install -r` 覆盖安装本改包的新版本并保留数据；换密钥必须卸载重装（丢本地资源）。
+
+
+---
+
+# 历史卡池 UI 恢复（v3 改包）
+
+产物：`arknights-hg-2801-legacygacha-v3-signed.apk`（2,016,873,163 字节，基于 v2 改包继续叠加）。
+
+## 问题与方案
+
+客户端 2.8.01 的 `Bundles/hot_update_list.json` 里只有 15 个近期 `ui/gacha/*.ab`，历史卡池的界面资源（prefab、立绘等）早已从 CDN 当前版本下架。直接补文件和清单还不够：
+
+- 客户端 `BundleManager` 查 bundle 信息只看 `Bundles/<manifestName>.idx`（`bce5e3eb57fef9d3d7cf4bb413231f8f.idx`），不查 `hot_update_list.json`，所以老卡池 bundle 会报 `Bundle info not found : ui/gacha/limited_70_0_1` 而不显示；
+- `.idx` 是「128 字节签名头 + FlatBuffers」格式（`Torappu.DB.CrypticConverter_WithSign` / `FlatBufferSignedConverter`），每次加载都会用内置公钥校验 RSA 签名，改一个字节就抛 `SecurityException`，无法直接替换/重签。
+
+v3 做了三件事：
+
+1. **`LegacyGachaInstaller.java`（v3）**：沿用 v2 的「下载 213 个旧 `ui/gacha/*.ab` → 追加进 `hot_update_list.json` 与 `persistent_res_list.json`」；新增把 APK 内嵌的 `assets/legacy_gacha/index.idx` 写到 `Bundles/bce5e3eb57fef9d3d7cf4bb413231f8f.idx`，并同步更新两份清单里该索引条目的 `md5`/`totalSize`/`abSize`，清掉 `res_cache`。哨兵文件升级为 `v3 ...`，可从 v2 状态原地迁移。
+2. **`index.idx` 的重建**（脚本见 `repack/idxpatch.py`）：解析原版 idx 的 FlatBuffers（根表两个向量：16103 条 bundle 记录 `{name, type, id, deps[]}` 与 204178 条 asset 记录 `{key, bundleIndex, assetName, path}`），保持原 128 字节签名头不变，追加 213 条旧卡池 bundle 记录（`ui/gacha/<pool>.ab`，依赖沿用当前版本同类卡池：普通池 `[shaders, cmgachapool, anon1, anon2]`，`limited_*` 多一个 `[uc]fxcommon`，具体下标取当前 idx 中的 3025/4419/12443/16084/16085）和对应的 213 条 asset 记录（`ui/gacha/<pool>` → `<pool>` → `dyn/ui/gacha/<pool>.prefab`），再按原格式重新序列化。
+3. **`repack/lgshim/lgshim.c`（liblgshim.so，arm64）**：`U8Application.attachBaseContext` 里 `System.loadLibrary("lgshim")`。`JNI_OnLoad` 起后台线程等 `libil2cpp.so` 加载并完成初始化（约 3 秒）后，通过导出的 il2cpp API（`il2cpp_domain_get_assemblies` / `il2cpp_class_from_name` / `il2cpp_class_get_methods`）找到 `Torappu.DB.CrypticConverter_WithSign._CheckIfSignMatchOrThrow`，把它的方法体首指令 `mprotect` 成可写并改写为 `ret`（`0xD65F03C0`），从而跳过 idx 的签名校验（只改这 1 个方法，不动 `DecodeInternal` 等）。
+
+编译 liblgshim.so（NDK r26d clang，ARM64）：
+
+```powershell
+.tools\ndk\android-ndk-r26d\toolchains\llvm\prebuilt\windows-x86_64\bin\aarch64-linux-android29-clang.cmd -shared -O2 -fPIC -o repack\lgshim\build\liblgshim.so repack\lgshim\lgshim.c -llog
+```
+
+APK 构建：把 `liblgshim.so` 放到 `.tools/apktool/out/lib/arm64-v8a/`，`index.idx` 放到 `.tools/apktool/out/assets/legacy_gacha/index.idx`，重编 `classes7.dex`（`javac --release 11` + `d8`），`apktool b` 后 zipfile 追加 `classes7.dex`，再 `zipalign -p -f 4` + `apksigner`（同 localkey.jks）。
+
+## 实测（MuMu 测试设备 127.0.0.1:16416，账号 13800138000）
+
+- 服务端 GM 时间设为 `1770681600`（2026-02-10 08:00）：寻访页完整显示限定寻访「劫尽古今」（`LIMITED_70_0_1`，望/赤刃明霄陈，含限定寻访角标/300 次兑换条）、`DOUBLE_69_0_3`（烛煌/伊内丝）、中坚寻访 `CLASSIC_DOUBLE_69_0_2`；
+- 服务端时间 `1793491200`（2026-11-01）：显示将雪投火（当前）、`DOUBLE_78_0_2`（历史池，完整渲染）、中坚寻访、专属推荐；
+- 2023 年时代更早的卡池（如 `LIMITED_44_0_1` 宿愿）：可加载并显示主视觉/干员立绘/名称，但部分依赖当版本共享包（`arts/[pack]cmgachapool` 等旧版）的按钮/图标会显示为白色占位块——旧 prefab 的跨 bundle 资源引用与当前版本共享包不匹配，属于已知限制。
+- 客户端日志无 `Bundle info not found : ui/gacha/...`、无 `SecurityException`/`Failed to deserialize manifest`。

@@ -163,6 +163,18 @@ New-NetFirewallRule -DisplayName 'LocalArknights Server' -Direction Inbound -Pro
 
 平板/手机使用要点：先卸载官方明日方舟（同包名不同签名），再安装改包 APK；不需要 root，也不需要安装用户证书；设备端需用本地 VPN 类工具（Virtual Hosts / AdGuard / Clash Meta 等）把 `ak-conf.hypergryph.com`、`as.hypergryph.com`、`ak-gs-gf.hypergryph.com`、`ak-gs.hypergryph.com` 解析到宿主机当前局域网 IP（当前 `192.168.0.103`，以 `config.json` 为准）。
 
+### 历史卡池 UI 恢复（v2/v3 改包，2027-01-01）
+
+官方 2.8.01 客户端只带 15 个近期 `ui/gacha/*.ab`，历史卡池界面资源已从 CDN 下架。v2/v3 改包在原有 CA 改包基础上继续叠加，把历史上架的 213 个卡池（`ui/gacha/norm_* / double_* / single_* / limited_* / linkage_* / attain_* / classic_attain_*`）从各旧 resVersion 官方 CDN 拉回并让客户端真正加载显示：
+
+1. **`LegacyGachaInstaller.java`（v2/v3）**：首次启动后台下载并 md5 校验 213 个旧 `.ab` 到 `Bundles/ui/gacha/`，追加进 `Bundles/hot_update_list.json` 与 `Bundles/persistent_res_list.json`（cid 排在 `abInfos`/`packInfos` 最大值之后，避免与 pack 冲突；漏登记 persistent 列表会导致客户端把旧文件当待下载而报「更新下载失败 错误号:205」）。
+2. **重建资源索引 `.idx`**（`repack/idxpatch.py`）：客户端 `BundleManager` 查 bundle 信息只看 `Bundles/bce5e3eb57fef9d3d7cf4bb413231f8f.idx`（128 字节签名头 + FlatBuffers，bundle 16103 条 + asset 204178 条），不补索引会报 `Bundle info not found : ui/gacha/limited_70_0_1`。v3 在保留原签名头的前提下解析并重新序列化 FlatBuffers，为 213 个旧池追加 bundle 记录（`ui/gacha/<pool>.ab`，依赖沿用当前版本同类卡池）和 asset 记录（`ui/gacha/<pool>` → `dyn/ui/gacha/<pool>.prefab`）。
+3. **跳过 idx 签名校验**（`repack/lgshim/lgshim.c` → `liblgshim.so`，`System.loadLibrary("lgshim")` 注入）：idx 每次加载都由 `Torappu.DB.CrypticConverter_WithSign._CheckIfSignMatchOrThrow` 验签，改动任意字节即抛 `SecurityException`。lgshim 等 libil2cpp 初始化后通过导出的 il2cpp API 定位该方法并仅将其方法体首指令改为 `ret`（不动 `DecodeInternal` 等其它方法），从而让重建版 idx 通过加载。
+
+实测（MuMu 测试设备，账号 13800138000）：服务端时间 2026-02-10 时寻访页完整显示限定寻访「劫尽古今」（`LIMITED_70_0_1`，望/赤刃明霄陈，限定角标与 300 次兑换条）、`DOUBLE_69_0_3`、中坚寻访；2026-11-01 时 `DOUBLE_78_0_2` 等历史池完整渲染；客户端日志无 `Bundle info not found : ui/gacha/...` 与 `SecurityException`。已知限制：2023 年更早期的卡池可显示主视觉/干员/名称，但少量依赖当年共享包（旧 `arts/[pack]cmgachapool` 等）的按钮图标呈白色占位块。
+
+产物：[repack/arknights-hg-2801-legacygacha-v3-signed.apk](repack/arknights-hg-2801-legacygacha-v3-signed.apk)；原理、格式逆向细节与重建步骤见 **[repack/README.md](repack/README.md)**。
+
 ---
 
 # 本仓库使用AGPL v3.0 开源协议
@@ -353,7 +365,7 @@ java -jar "hypergryph-0.5.0.0 Alpha.jar"
 
 ### 4. 客户端重定向与改包
 - `mumu-redirect/`：MuMu 模拟器 443 反向代理 `proxy.js`（原始 Host 转发到 127.0.0.1:10029，新增 SNI 日志；对 `as.hypergryph.com/user/*` 响应做 HGSDK 信封包装 `{result,...}` → `{status,msg,data}`，解决 2.8.01 客户端登录报 `No value for status`）+ 常驻守护脚本（自动同步宿主机 IP / config.json / 模拟器 hosts / APEX CA 挂载，自动拉起代理）。
-- `repack/`：官方 CN 2.8.01 安装包免 root 改包方案——Java 层注入 JCA `TrustManagerFactory` Provider 让客户端信任本地 CA（不改任何 `.so`，避开 `libtprt.so` 反作弊校验），源码 `CaInstaller.java` / `LegacyGachaInstaller.java`；改包产物 `*.apk` 不入库。详见 `repack/README.md`。
+- `repack/`：官方 CN 2.8.01 安装包免 root 改包方案——Java 层注入 JCA `TrustManagerFactory` Provider 让客户端信任本地 CA（不改任何官方 `.so`，避开 `libtprt.so` 反作弊校验）；并叠加历史卡池 UI 恢复：`LegacyGachaInstaller.java`（v2 抓取 213 个旧 `ui/gacha/*.ab` 并登记清单，v3 写入重建版 `.idx` 并同步元数据）+ `idxpatch.py`（解析/重建 FlatBuffers 索引，追加 213 个旧池 bundle/asset 条目）+ `lgshim/lgshim.c`（`liblgshim.so` 通过 il2cpp API 将 `CrypticConverter_WithSign._CheckIfSignMatchOrThrow` 改为 `ret` 跳过 idx 签名校验）。改包产物 `*.apk` 不入库。详见 `repack/README.md`。
 
 ### 5. 服务端修复
 - **新干员语音语种跟随账号全局设置**：`processArray.resolveNewCharVoiceLan()` 统一决策——优先取 `status.globalVoiceLan`，仅当干员在 `charword_table.voiceLangDict[charId].dict` 中确实有该语种时采用，否则回退 `charDefaultTypeDict`（无条目兜底 `JP`）。接入两处建干员逻辑：`gacha.java`（寻访 / 公开招募，原先写死 `"JP"`）与 `processArray.grantChar`（GM / 邮件 / 商店等发放，原先仅按干员表默认）。修复账号全局语音设为中文后新获得干员仍为日文配音的问题。

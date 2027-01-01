@@ -59,7 +59,7 @@ public final class LegacyGachaInstaller {
             final File sentinel = new File(bundles, SENTINEL);
             byte[] sentinelData = readFile(sentinel);
             if (sentinelData != null
-                    && new String(sentinelData, StandardCharsets.UTF_8).startsWith("v2 ")) {
+                    && new String(sentinelData, StandardCharsets.UTF_8).startsWith("v3 ")) {
                 return;
             }
             if (!sStarted.compareAndSet(false, true)) {
@@ -133,11 +133,15 @@ public final class LegacyGachaInstaller {
 
         // 旧版安装器（v1）打过补丁的迁移：先还原原始清单再按新规则（cid 不与 packInfos 冲突、同步已安装列表）重打
         if (sentinel.isFile()) {
-            File restore = new File(manifestFile.getParentFile(), "hot_update_list.json.orig");
-            byte[] orig = readFile(restore);
-            if (orig != null && orig.length > 0 && writeFileSync(manifestFile, orig)) {
-                sentinel.delete();
-                Log.i(TAG, "migrated from v1: restored hot_update_list.json from backup");
+            byte[] sd = readFile(sentinel);
+            String st = sd == null ? "" : new String(sd, StandardCharsets.UTF_8);
+            if (!st.startsWith("v2 ") && !st.startsWith("v3 ")) {
+                File restore = new File(manifestFile.getParentFile(), "hot_update_list.json.orig");
+                byte[] orig = readFile(restore);
+                if (orig != null && orig.length > 0 && writeFileSync(manifestFile, orig)) {
+                    sentinel.delete();
+                    Log.i(TAG, "migrated from v1: restored hot_update_list.json from backup");
+                }
             }
         }
 
@@ -224,8 +228,97 @@ public final class LegacyGachaInstaller {
         new File(resCache, "hot_update_list.json").delete();
         new File(resCache, "persistent_res_list.json").delete();
 
-        writeFileSync(sentinel, ("v2 entries=" + total + " added=" + added + " cidEnd=" + (nextCid - 1) + " ts=" + (System.currentTimeMillis() / 1000L) + "\n").getBytes(StandardCharsets.UTF_8));
+        String idxMd5 = applyIndexPatch(ctx, manifestFile.getParentFile());
+
+        writeFileSync(sentinel, ("v3 entries=" + total + " added=" + added + " cidEnd=" + (nextCid - 1) + " idx=" + idxMd5 + " ts=" + (System.currentTimeMillis() / 1000L) + "\n").getBytes(StandardCharsets.UTF_8));
         Log.i(TAG, "done: manifest patched, added " + added + " entries");
+    }
+
+    /**
+     * 资源索引 Bundles/bce5e3eb57fef9d3d7cf4bb413231f8f.idx 是客户端 BundleManager 查找 bundle 的唯一来源。
+     * 随 APK 携带一份在原版索引基础上追加了 213 个历史卡池 bundle/asset 条目的重建版（签名校验由原生层 lgshim 绕过），
+     * 这里把它落盘，并同步更新两份清单中该索引条目的 md5 / 大小。
+     */
+    private static String applyIndexPatch(Context ctx, File bundles) {
+        final String idxName = "bce5e3eb57fef9d3d7cf4bb413231f8f.idx";
+        try {
+            byte[] idxData = readAsset(ctx.getAssets(), ASSET_DIR + "/index.idx");
+            if (idxData == null || idxData.length < 0x100) {
+                Log.w(TAG, "embedded index.idx missing");
+                return "";
+            }
+            String md5 = md5Hex(idxData);
+            File target = new File(bundles, idxName);
+            boolean needWrite = true;
+            if (target.isFile()) {
+                byte[] cur = readFile(target);
+                if (cur != null && md5Hex(cur).equals(md5)) {
+                    needWrite = false;
+                }
+            }
+            if (needWrite) {
+                if (!writeFileSync(target, idxData)) {
+                    Log.w(TAG, "index write failed");
+                    return "";
+                }
+                Log.i(TAG, "index patched: " + idxData.length + " bytes md5=" + md5);
+            } else {
+                Log.i(TAG, "index already patched md5=" + md5);
+            }
+            updateIndexMeta(new File(bundles, "hot_update_list.json"), idxName, md5, idxData.length);
+            updateIndexMeta(new File(bundles, "persistent_res_list.json"), idxName, md5, idxData.length);
+            File resCache = new File(bundles, "res_cache");
+            new File(resCache, "hot_update_list.json").delete();
+            new File(resCache, "persistent_res_list.json").delete();
+            return md5;
+        } catch (Throwable t) {
+            Log.w(TAG, "index patch failed: " + t, t);
+            return "";
+        }
+    }
+
+    private static void updateIndexMeta(File jsonFile, String idxName, String md5, long size) {
+        byte[] raw = readFile(jsonFile);
+        if (raw == null) {
+            return;
+        }
+        try {
+            JSONObject root = new JSONObject(new String(raw, StandardCharsets.UTF_8));
+            JSONArray list = root.optJSONArray("abInfos");
+            if (list == null) {
+                return;
+            }
+            boolean changed = false;
+            for (int i = 0; i < list.length(); i++) {
+                JSONObject a = list.optJSONObject(i);
+                if (a == null || !idxName.equals(a.optString("name", ""))) {
+                    continue;
+                }
+                if (!md5.equals(a.optString("md5", "")) || a.optLong("abSize", -1) != size) {
+                    a.put("md5", md5);
+                    a.put("totalSize", size);
+                    a.put("abSize", size);
+                    changed = true;
+                }
+            }
+            if (changed) {
+                if (writeFileSync(jsonFile, root.toString().getBytes(StandardCharsets.UTF_8))) {
+                    Log.i(TAG, "index meta updated in " + jsonFile.getName());
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "index meta update failed " + jsonFile.getName() + ": " + t);
+        }
+    }
+
+    private static String md5Hex(byte[] data) throws Exception {
+        MessageDigest md = MessageDigest.getInstance("MD5");
+        byte[] d = md.digest(data);
+        StringBuilder sb = new StringBuilder(32);
+        for (byte b : d) {
+            sb.append(String.format("%02x", b & 0xff));
+        }
+        return sb.toString();
     }
 
     private static void patchPersistentList(File bundles, java.util.List<JSONObject> legacyEntries) {
