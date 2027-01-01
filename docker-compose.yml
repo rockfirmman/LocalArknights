@@ -1,0 +1,36 @@
+# LocalArknights 本地依赖（Docker Desktop）
+# 数据目录 / 初始化脚本全部挂载在项目内 docker/mysql 下
+#
+# 注：Windows 绑定挂载的文件在容器内权限为 0777，MySQL 会忽略 world-writable 的
+# conf.d 配置文件，因此服务端参数通过 command 传入。
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: localarknights-mysql
+    restart: unless-stopped
+    ports:
+      - "3306:3306"
+    environment:
+      MYSQL_ROOT_PASSWORD: RootPasswd123
+      MYSQL_DATABASE: arknights
+      MYSQL_USER: ark
+      MYSQL_PASSWORD: Passwd
+      TZ: Asia/Shanghai
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_general_ci
+      # 账号存档 JSON 可达数 MB
+      - --max-allowed-packet=268435456
+      - --default-time-zone=+08:00
+      # 开启 binlog 并保留 7 天：账号数据误删时可用 mysqlbinlog 从 before-image 恢复
+      - --log-bin=mysql-bin
+      - --binlog-expire-logs-seconds=604800
+    volumes:
+      # 数据盘：全部 MySQL 数据文件（含 binlog）落在项目目录内
+      - ./docker/mysql/data:/var/lib/mysql
+      - ./docker/mysql/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-pRootPasswd123"]
+      interval: 5s
+      timeout: 5s
+      retries: 30

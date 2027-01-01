@@ -40,3 +40,22 @@ _bili_cap/
 _bili_capture/
 *.har
 *.mflow
+
+### local runtime (project-mounted docker data & portable toolchain) ###
+.tools/
+docker/mysql/data/
+docker/images/*.tar
+mumu-redirect/certs/
+mumu-redirect/*.log
+
+### Android 构建（android/ Gradle 工程，产物在 build/ 下已忽略） ###
+android/.gradle/
+android/.kotlin/
+android/local.properties
+
+### 运行时日志归档与改包大产物（不提交） ###
+repack/*.apk
+repack/*.idsig
+LocalArknights_rootlocation/logs/*.gz
+LocalArknights_rootlocation/logs/run-docker-mysql-*.log
+logs/*.gz

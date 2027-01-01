@@ -136,7 +136,6 @@ public class ArknightsApplication {
         String[] disabledCommands = new String[]{"--server.port=" + serverConfig.getJSONObject("server").getString("https"), "--spring.profiles.active=default"};
         String[] fullArgs = StringUtils.concatenateStringArrays(args, disabledCommands);
         springApplication.run(fullArgs);
-        reloadServerConfig();
         String MysqlVersion = null;
         LOGGER.info("检测数据库版本中...");
 
@@ -154,6 +153,16 @@ public class ArknightsApplication {
         }
 
         LOGGER.info("数据库版本 " + MysqlVersion);
+        bootCommon();
+        (new console()).start();
+    }
+
+    /**
+     * 容器与数据库就绪后的公共启动流程（桌面 Spring Boot 与 Android 内嵌运行时共用）。
+     * 桌面端在 SpringApplication.run 与 MySQL 版本检查之后调用；Android 端由 ServerBootstrap 调用。
+     */
+    public static void bootCommon() throws Exception {
+        reloadServerConfig();
         LOGGER.info("服务端版本 v0.6.6.0 Beta");
         LOGGER.info("客户端版本1: CN Android 2.8.01");
         LOGGER.info("客户端版本2: CN Windows 2.8.01");
@@ -223,7 +232,6 @@ public class ArknightsApplication {
         getTimestamp();
         LOGGER.info("服务端更新日志:");
         LOGGER.info("启动完成! 如果需要获取帮助,请输入 \"help\"");
-        (new console()).start();
     }
 
     public static String getIpAddr(HttpServletRequest request) {

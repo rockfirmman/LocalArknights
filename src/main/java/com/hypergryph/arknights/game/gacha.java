@@ -8,7 +8,6 @@ import com.hypergryph.arknights.core.dao.userDao;
 import com.hypergryph.arknights.core.file.IOTools;
 import com.hypergryph.arknights.core.pojo.Account;
 
-import java.sql.PseudoColumnUsage;
 import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -1841,7 +1840,7 @@ public class gacha {
                 ArknightsApplication.LOGGER.info("未匹配到数字");
             }
             charInstId = CharId;
-            JSONObject newChar = createNewCharacter(charId, charInstId);
+            JSONObject newChar = createNewCharacter(userData, charId, charInstId);
             chars.put(String.valueOf(charInstId), newChar);
 
             // 添加基建数据
@@ -1916,7 +1915,7 @@ public class gacha {
         return result;
     }
 
-    private JSONObject createNewCharacter(String charId, int instId) {
+    private JSONObject createNewCharacter(JSONObject userData, String charId, int instId) {
 
         JSONArray skilsArray = ArknightsApplication.characterJson.getJSONObject(charId).getJSONArray("skills");
         JSONArray skils = new JSONArray();
@@ -1969,8 +1968,8 @@ public class gacha {
         // 模组槽要和官方一致：有 uniequip_001_xxx 就预建两个，否则空对象。
         // 写空 {} 会让 /charBuild/uniequip 的 getJSONObject(equipId) 抛 NPE
         charData.put("equip", com.hypergryph.arknights.core.work.processArray.buildEquipSlots(charId));
-        // 设置语音语言
-        charData.put("voiceLan", "JP");
+        // 语音语种跟随账号全局设置（不支持则回退干员表默认），不能写死 JP
+        charData.put("voiceLan", com.hypergryph.arknights.core.work.processArray.resolveNewCharVoiceLan(userData, charId));
         charData.put("defaultSkillIndex", -1);
         charData.put("starMark", skils.isEmpty() ? -1 : 0);
 
@@ -2960,7 +2959,7 @@ public class gacha {
         if (isNew) {
             // 新角色处理
             charInstId = CharId;
-            JSONObject newChar = createNewCharacter(charId, charInstId);
+            JSONObject newChar = createNewCharacter(userData, charId, charInstId);
             chars.put(String.valueOf(charInstId), newChar);
 
             // 添加基建数据

@@ -74,7 +74,7 @@ public class processArray {
         if (isNew) {
             // instId 直接用 charId 里的编号（char_151_myrtle → 151），和 gacha 一致
             charInstId = extractInstId(charId, chars);
-            chars.put(String.valueOf(charInstId), createNewCharacter(charId, charInstId));
+            chars.put(String.valueOf(charInstId), createNewCharacter(user, charId, charInstId));
             putCurCharInstId(troop, charInstId);
 
             // 基建数据
@@ -208,7 +208,42 @@ public class processArray {
         status.put("classicShard", status.getLongValue("classicShard") + count);
     }
 
-    private static JSONObject createNewCharacter(String charId, int instId) {
+    /**
+     * 新获得干员的默认语音语种：优先跟随账号全局设置 status.globalVoiceLan，
+     * 但仅当该干员在 charword_table.voiceLangDict[charId].dict 里确实有此语种；
+     * 否则回退 charDefaultTypeDict（干员表默认语种，无条目时兜底 JP）。
+     */
+    public static String resolveNewCharVoiceLan(JSONObject user, String charId) {
+        JSONObject table = ArknightsApplication.charwordTable;
+        JSONObject typeDict = table == null ? null : table.getJSONObject("charDefaultTypeDict");
+        String fallback = typeDict == null || charId == null ? null : typeDict.getString(charId);
+
+        String global = null;
+        if (user != null) {
+            JSONObject status = user.getJSONObject("status");
+            if (status != null) {
+                global = status.getString("globalVoiceLan");
+            }
+        }
+        if (global != null && !global.isEmpty() && charSupportsVoiceLan(charId, global)) {
+            return global;
+        }
+        return fallback != null ? fallback : "JP";
+    }
+
+    /** 干员是否在 voiceLangDict[charId].dict 里拥有指定语种的配音 */
+    public static boolean charSupportsVoiceLan(String charId, String voiceLan) {
+        if (charId == null || voiceLan == null) {
+            return false;
+        }
+        JSONObject table = ArknightsApplication.charwordTable;
+        JSONObject voiceLangDict = table == null ? null : table.getJSONObject("voiceLangDict");
+        JSONObject entry = voiceLangDict == null ? null : voiceLangDict.getJSONObject(charId);
+        JSONObject dict = entry == null ? null : entry.getJSONObject("dict");
+        return dict != null && dict.containsKey(voiceLan);
+    }
+
+    private static JSONObject createNewCharacter(JSONObject user, String charId, int instId) {
         JSONObject charInfo = ArknightsApplication.characterJson.getJSONObject(charId);
 
         JSONArray skills = new JSONArray();
@@ -243,9 +278,7 @@ public class processArray {
         charData.put("skills", skills);
         charData.put("currentEquip", null);
         charData.put("equip", createEquipSlots(charId));
-        // 语音语种跟随干员表（国服是 CN_MANDARIN），不能写死 JP
-        JSONObject typeDict = ArknightsApplication.charwordTable.getJSONObject("charDefaultTypeDict");
-        charData.put("voiceLan", typeDict == null ? null : typeDict.getString(charId));
+        charData.put("voiceLan", resolveNewCharVoiceLan(user, charId));
         charData.put("defaultSkillIndex", skills.isEmpty() ? -1 : 0);
         // 星标（客户端 PlayerCharacter.starMark，int 枚举）；gacha 的语义：有技能 = 0，没有 = -1
         charData.put("starMark", skills.isEmpty() ? -1 : 0);

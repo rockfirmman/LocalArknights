@@ -107,17 +107,18 @@ public class u8 {
             }
         }
     }
-    @RequestMapping({"/user/info/v2/agreement_version"})
+    @RequestMapping({"/user/info/v2/agreement_version", "/user/auth/v1/agreement_version"})
     public JSONObject AgreementVersion(HttpServletRequest request) {
         String clientIp = ArknightsApplication.getIpAddr(request);
-        ArknightsApplication.LOGGER.info("[/" + clientIp + "] 请求用户协议 /u8/user/info/v2/agreement_version");
+        ArknightsApplication.LOGGER.info("[/" + clientIp + "] 请求用户协议 " + request.getRequestURI());
         JSONObject result = new JSONObject(true);
         JSONObject data = new JSONObject();
         JSONObject agreementUrl = new JSONObject();
-        agreementUrl.put("childrenPrivacy", "http://127.0.0.1:10029/protocol/plain/ak/children_privacy");
-        agreementUrl.put("privacy", "http://127.0.0.1:10029/protocol/plain/ak/privacy");
-        agreementUrl.put("service", "http://127.0.0.1:10029/protocol/plain/ak/service");
-        agreementUrl.put("updateOverview", "http://127.0.0.1:10029/protocol/plain/ak/overview_of_changes");
+        // 协议页地址按 config.json 的 server.url / http 展开，客户端在模拟器/局域网设备上也能直接打开
+        agreementUrl.put("childrenPrivacy", com.hypergryph.arknights.core.function.resolveConfig.expand("{server}:{port}/protocol/plain/ak/children_privacy"));
+        agreementUrl.put("privacy", com.hypergryph.arknights.core.function.resolveConfig.expand("{server}:{port}/protocol/plain/ak/privacy"));
+        agreementUrl.put("service", com.hypergryph.arknights.core.function.resolveConfig.expand("{server}:{port}/protocol/plain/ak/service"));
+        agreementUrl.put("updateOverview", com.hypergryph.arknights.core.function.resolveConfig.expand("{server}:{port}/protocol/plain/ak/overview_of_changes"));
         data.put("agreementUrl", agreementUrl);
         data.put("authorized", true);
         data.put("isLatestUserAgreement", true);
